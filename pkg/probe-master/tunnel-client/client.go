@@ -106,26 +106,28 @@ func GetDialerRestConfig(clusterName string, c *ManageConfig) (*rest.Config, err
 	if err != nil {
 		return nil, err
 	}
-
+	// 关键设置 1：强制使用 HTTP/1.1
 	rc.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	// 关键设置 2：在 UserAgent 里标记集群名
 	rc.UserAgent = rest.DefaultKubernetesUserAgent() + " cluster " + clusterName
-
+	// 关键设置 3：替换底层 DialContext！！！
 	rc.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
 		if ht, ok := rt.(*http.Transport); ok {
 			ht.DialContext = clusterdialer.DialContext(clusterName)
 		}
 		return rt
 	}
-
 	return rc, nil
 }
 
+// 给每个集群生成客户端
 func GenerateProbeClientConf(cluster *kubeproberv1.Cluster) (*rest.Config, error) {
 	var err error
 	var clusterToken []byte
 	var config *rest.Config
 
 	if cluster.Spec.ClusterConfig.Token != "" {
+		// Token 认证：解码 Base64 → 通过隧道连接
 		if clusterToken, err = base64.StdEncoding.DecodeString(cluster.Spec.ClusterConfig.Token); err != nil {
 			klog.Errorf("token, %+v\n", err)
 			return nil, err
@@ -141,6 +143,7 @@ func GenerateProbeClientConf(cluster *kubeproberv1.Cluster) (*rest.Config, error
 			return nil, err
 		}
 	} else {
+		// 证书认证：同样通过隧道连接
 		config, err = GetDialerRestConfig(cluster.Name, &ManageConfig{
 			Type:     ManageProxy,
 			Address:  cluster.Spec.ClusterConfig.Address,
@@ -157,7 +160,7 @@ func GenerateProbeClientConf(cluster *kubeproberv1.Cluster) (*rest.Config, error
 	return config, err
 }
 
-//Generate k8sclient of cluster
+// Generate k8sclient of cluster
 func GenerateProbeClient(cluster *kubeproberv1.Cluster) (client.Client, error) {
 
 	var err error

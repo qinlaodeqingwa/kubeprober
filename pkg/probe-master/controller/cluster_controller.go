@@ -40,9 +40,9 @@ import (
 
 // ClusterReconciler reconciles a Cluster object
 type ClusterReconciler struct {
-	client.Client
-	Scheme *runtime.Scheme
-	Log    logr.Logger
+	client.Client // 访问 master 集群自身的 K8s 客户端
+	Scheme        *runtime.Scheme
+	Log           logr.Logger
 }
 
 //+kubebuilder:rbac:groups=kubeprober.erda.cloud,resources=clusters,verbs=get;list;watch;create;update;patch;delete
@@ -65,30 +65,32 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	var err error
 	var labelKeys []string
 	var patch []byte
-
+	// Step 1: 获取触发事件的 Cluster 对象
 	cluster := &kubeproberv1.Cluster{}
 	if err = r.Get(ctx, req.NamespacedName, cluster); err != nil {
 		klog.Errorf("get cluster spec [%s] error:  %+v\n", req.Name, err)
 		return ctrl.Result{}, err
 	}
 
-	//get probe labels of cluster
+	// ① 读取 Cluster 对象上的所有 Label
 	labels := cluster.GetLabels()
+	// ② 过滤出 key 前缀是 "probe/" 且 value 是 "true" 的 label
 	for k, v := range labels {
 		if v == "true" && strings.Split(k, "/")[0] == "probe" {
 			labelKeys = append(labelKeys, strings.Split(k, "/")[1])
 		}
 	}
+	// 结果示例：labelKeys = ["addon-probe", "k8s-probe", "network-probe"]
 	klog.Infof("labels of cluster [%s] is: %+v\n", req.Name, labelKeys)
 
-	// fetch probe from cluster
+	// ③ 列出被管集群上当前已有的 Probe（通过隧道）
 	existProbes := make(map[string]kubeproberv1.Probe)
 	err = ListProbeOfCluster(cluster, existProbes)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
-	//add probe
+	// ④ 新增：label 里有、但被管集群上还没有的 → 创建
 	for _, label := range labelKeys {
 		if _, ok := existProbes[label]; !ok {
 			probe := &kubeproberv1.Probe{}
@@ -107,7 +109,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 	}
 
-	//delete probe
+	// ⑤ 删除：被管集群上有、但 label 里已经没有的 → 删除
 	for name := range existProbes {
 		if !IsContain(labelKeys, name) {
 			klog.Infof("delete probe [%s] for cluster [%s]\n", name, cluster.Name)
@@ -120,6 +122,8 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 	//handle ExtraInfo for remote cluster
 	klog.Infof("handle extrainfo for remote cluster [%s]\n", cluster.Name)
+
+	// ⑥ 把 Cluster.Spec.ExtraInfo 同步到被管集群的 ConfigMap
 	if err = updateCmForCluster(cluster); err != nil {
 		klog.Errorf("update extravar for cluster [%s] err: %+v\n", cluster.Name, err)
 		return ctrl.Result{}, err
@@ -127,8 +131,13 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if len(labelKeys) == 0 {
 		labelKeys = append(labelKeys, "-")
 	}
-
+	// ⑦ 排序后更新 Cluster.Status.AttachedProbes；
+	//为什么要排序？
+	//如果不排序，["k8s-probe", "addon-probe"] 和 ["addon-probe", "k8s-probe"] 内容相同但顺序不同
+	//reflect.DeepEqual 会认为它们不同，导致每次 Reconcile 都触发一次无意义的 Status 更新
+	//引发新一轮 Reconcile 循环。排序后保证相同内容一定产生相同结果。
 	sort.Slice(labelKeys, func(i, j int) bool {
+		// 降序排列（保证幂等，避免顺序不同导致无效更新）
 		return labelKeys[i] > labelKeys[j]
 	})
 	//update status of cluster
@@ -173,8 +182,9 @@ func IsContain(items []string, item string) bool {
 func updateCmForCluster(cluster *kubeproberv1.Cluster) error {
 	var err error
 	var c client.Client
+	// 把 ExtraInfo 列表转成 map
 	cmData := make(map[string]string)
-
+	// 通过隧道拿到被管集群的客户端
 	c, err = dialclient.GenerateProbeClient(cluster)
 	if err != nil {
 		return err
@@ -190,6 +200,7 @@ func updateCmForCluster(cluster *kubeproberv1.Cluster) error {
 	}, cm); err != nil {
 		klog.Errorf("failed to get extra configmap for remote cluster:  %+v\n", err)
 		if apierrors.IsNotFound(err) {
+			// 不存在 → 创建
 			if err = c.Create(context.Background(), &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      kubeproberv1.ExtraCMName,
@@ -203,8 +214,8 @@ func updateCmForCluster(cluster *kubeproberv1.Cluster) error {
 			return err
 		}
 	}
-
-	//update extravar configmap
+	// ExtraInfo 的用途： 把集群级别的配置（比如集群所属环境、区域、业务线等元信息）注入到被管集群的 ConfigMap 里，探测 Job 可以通过环境变量读取这些信息，实现配置与代码分离。
+	// 存在 → 更新（直接覆盖 Data）
 	cm.Data = cmData
 	if err = c.Update(context.Background(), cm); err != nil {
 		return err
@@ -270,7 +281,7 @@ func ListProbeOfCluster(cluster *kubeproberv1.Cluster, probes map[string]kubepro
 	return nil
 }
 
-//delete probe of cluster
+// delete probe of cluster
 func DeleteProbeOfCluster(cluster *kubeproberv1.Cluster, probeName string) error {
 	var err error
 	var c client.Client
@@ -356,6 +367,7 @@ func UpdateProbeOfCluster(cluster *kubeproberv1.Cluster, probe *kubeproberv1.Pro
 	return nil
 }
 
+// ClusterPredicate — 事件过滤器
 type ClusterPredicate struct {
 	predicate.Funcs
 }

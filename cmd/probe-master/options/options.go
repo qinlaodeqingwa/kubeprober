@@ -18,16 +18,18 @@ import (
 )
 
 type ProbeMasterOptions struct {
-	MetricsAddr             string
-	PprofAddr               string
-	HealthProbeAddr         string
-	EnableLeaderElection    bool
-	EnablePprof             bool
+	MetricsAddr           string // Prometheus 指标暴露地址，默认 :8081
+	PprofAddr             string // 性能分析地址，默认 :8091
+	HealthProbeAddr       string // 健康检查地址，默认 :8001
+	EnableLeaderElection  bool   // 是否开启选主（多副本高可用）
+	EnablePprof           bool   // 是否开启 pprof 性能分析
+	ProbeMasterListenAddr string // 核心服务监听地址，默认 :8088 ← 隧道连接进来的端口
+
+	//InfluxDB（存储探测结果）
 	LeaderElectionNamespace string
 	Namespace               string
 	CreateDefaultPool       bool
 	Version                 bool
-	ProbeMasterListenAddr   string
 	ConfigFile              string
 	InfluxdbEnable          bool
 	InfluxdbHost            string
@@ -35,12 +37,13 @@ type ProbeMasterOptions struct {
 	InfluxdbOrg             string
 	InfluxdbBucket          string
 	AlertDataBucket         string
-	ErdaOpenapiURL          string
-	ErdaUsername            string
-	ErdaPassword            string
-	ErdaOrg                 string
-	ErdaProjectId           uint64
-	ErdaTicketEnable        bool
+	// Erda 平台集成（创建工单告警）
+	ErdaOpenapiURL   string
+	ErdaUsername     string
+	ErdaPassword     string
+	ErdaOrg          string
+	ErdaProjectId    uint64
+	ErdaTicketEnable bool
 }
 
 // NewProbeMasterOptions creates a new NewProbeMasterOptions with a default config.

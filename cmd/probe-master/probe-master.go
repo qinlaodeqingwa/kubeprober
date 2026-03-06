@@ -24,6 +24,7 @@ import (
 )
 
 func main() {
+	//创建随机数种子 probe-agent探测任务的runIntervalRandom使用 防止同时触发
 	rand.Seed(time.Now().UnixNano())
 	klog.InitFlags(nil)
 	defer klog.Flush()

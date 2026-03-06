@@ -41,24 +41,24 @@ type ExtraVar struct {
 }
 
 type ClusterConfig struct {
-	Address         string `json:"address"`
-	Token           string `json:"token"`
-	CACert          string `json:"caCert"`
-	CertData        string `json:"certData"`
-	KeyData         string `json:"keyData"`
-	ProbeNamespaces string `json:"probeNamespaces"`
+	Address         string `json:"address"`         // APIServer 地址
+	Token           string `json:"token"`           // Bearer Token（Base64）
+	CACert          string `json:"caCert"`          // CA 证书（Base64）
+	CertData        string `json:"certData"`        // 客户端证书（Base64）
+	KeyData         string `json:"keyData"`         // 客户端私钥（Base64）
+	ProbeNamespaces string `json:"probeNamespaces"` // 探测任务命名空间
 }
 
 // ClusterStatus defines the observed state of Cluster
 type ClusterStatus struct {
 	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
 	// Important: Run "make" to regenerate code after modifying this file
-	HeartBeatTimeStamp string            `json:"heartBeatTimeStamp,omitempty"`
-	NodeCount          int               `json:"nodeCount,omitempty"`
-	AttachedProbes     []string          `json:"attachedProbes,omitempty"`
-	Checkers           string            `json:"checkers,omitempty"`
-	OnceProbeList      []OnceProbeItem   `json:"onceProbeList,omitempty"`
-	ExtraStatus        map[string]string `json:"extraStatus,omitempty"`
+	HeartBeatTimeStamp string            `json:"heartBeatTimeStamp,omitempty"` // 最后心跳时间
+	NodeCount          int               `json:"nodeCount,omitempty"`          // 节点数量
+	AttachedProbes     []string          `json:"attachedProbes,omitempty"`     // 已挂载的Probe名列表
+	Checkers           string            `json:"checkers,omitempty"`           // "TOTAL/ERROR" 格式
+	OnceProbeList      []OnceProbeItem   `json:"onceProbeList,omitempty"`      // 一次性任务列表
+	ExtraStatus        map[string]string `json:"extraStatus,omitempty"`        // 扩展状态
 }
 
 type OnceProbeItem struct {

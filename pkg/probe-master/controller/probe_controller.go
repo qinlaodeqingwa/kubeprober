@@ -68,20 +68,22 @@ func (r *ProbeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		klog.Errorf("list cluster error: %+v\n", err)
 		return ctrl.Result{}, err
 	}
-
+	// 计算 Probe Spec 的 MD5
 	probeSpecByte, _ := json.Marshal(probe.Spec)
 	probeSpecHas := fmt.Sprintf("%x", md5.Sum(probeSpecByte))
 	if probe.Status.MD5 != fmt.Sprintf("%x", probeSpecHas) {
+		// 更新 Status.MD5（记录已处理的版本）
 		probe.Status.MD5 = probeSpecHas
 		err := r.Status().Update(ctx, probe)
 		if err != nil {
 			klog.Errorf("update md5 of probe status [%s] error: %+v\n", probe.Name, err)
 			return ctrl.Result{}, err
 		}
-		//update probe of cluster attatched
+		// 遍历所有 Cluster，找到挂载了这个 Probe 的集群，更新它们
 		for i := range clusterList.Items {
 			cluster := clusterList.Items[i]
 
+			// 检查这个集群上是否有这个 Probe
 			_, err = GetProbeOfCluster(&cluster, probe.Name)
 			if err != nil {
 				klog.Errorf("get probe [%s] of cluster [%s] error: %+v\n", probe.Name, cluster.Name, err)

@@ -76,30 +76,32 @@ func (r *ProbeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	var probe kubeproberv1.Probe
 	var patch []byte
 	var err error
-
+	// ① 获取 Probe，不存在则静默退出（已被删除）
 	err = r.Get(ctx, req.NamespacedName, &probe)
 	if err != nil {
 		// probe deleted, ignore
 		if apierrors.IsNotFound(err) {
 			r.log.V(1).Info("could not found probe task")
-			return ctrl.Result{}, nil
+			return ctrl.Result{}, nil // 已删除，Job/CronJob 由 OwnerReference 级联删除
 		} else {
 			r.log.V(1).Error(err, "could not get probe task")
 			return ctrl.Result{}, err
 		}
 	}
-
+	// ② 一次性探测的幂等保护
 	if probe.Status.Phase == kubeproberv1.OnceProbeDonePhase {
+		// 已完成，永远不再重跑
 		return ctrl.Result{}, nil
 	}
 	//update probe status
-	// check whether it's single probe or cron probe
+	// 判断是一次性还是周期性
 	var phase string
 	if probe.Spec.Policy.RunInterval <= 0 {
-		phase = kubeproberv1.OnceProbeDonePhase
+		phase = kubeproberv1.OnceProbeDonePhase // 一次性：完成后标记为 Done
 	} else {
-		phase = ""
+		phase = "" // 周期性：不设置 Done 状态，允许反复触发
 	}
+	// ③ MD5 检查（注意：Status.Patch 被注释掉了！）
 	probeSpecByte, _ := json.Marshal(probe.Spec)
 	probeSpecHas := fmt.Sprintf("%x", md5.Sum(probeSpecByte))
 	if probe.Status.MD5 != fmt.Sprintf("%x", probeSpecHas) {
@@ -127,10 +129,12 @@ func (r *ProbeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		//}
 	}
 
-	// check whether it's single probe or cron probe
+	// ④ 分发：一次性 vs 周期性
 	if probe.Spec.Policy.RunInterval <= 0 {
+		// 一次性 → 创建 Job
 		return r.ReconcileJobs(ctx, &probe)
 	} else {
+		// 周期性 → 创建 CronJob
 		return r.ReconcileCronJobs(ctx, &probe)
 	}
 }
@@ -144,6 +148,7 @@ func (r *ProbeReconciler) ReconcileJobs(ctx context.Context, probe *kubeproberv1
 	return ctrl.Result{}, nil
 }
 
+// 一次性探测的"只创建不更新"设计
 func (r *ProbeReconciler) ReconcileJob(ctx context.Context, probe *kubeproberv1.Probe) (ctrl.Result, error) {
 	n := client.ObjectKey{Namespace: probe.Namespace, Name: probe.Name}
 	r.log.V(0).Info("reconcile probe job", "job", n)
@@ -153,7 +158,7 @@ func (r *ProbeReconciler) ReconcileJob(ctx context.Context, probe *kubeproberv1.
 	err := r.Get(ctx, n, &job)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			// job crate, if not found
+			// 不存在 → 创建
 			r.log.V(1).Info("could not found probe job, create it", "job", n)
 			if err := r.createJob(ctx, probe); err != nil {
 				r.log.V(1).Error(err, "create probe job failed")
@@ -166,7 +171,10 @@ func (r *ProbeReconciler) ReconcileJob(ctx context.Context, probe *kubeproberv1.
 		}
 	}
 
-	// job update, not support
+	/// 已存在 → 什么都不做
+	//一次性 Job 不支持更新，原因很直接：Job 一旦开始运行，修改它的 Spec 在 Kubernetes 里本来就是不允许的（大部分字段是 immutable 的）。
+	//如果 Probe Spec 变了，正确做法是删掉旧 Job 再创建新的——但这里选择了更简单的策略：忽略更新。
+	//这意味着一次性探测的 Probe 修改后不会重跑，符合"一次性"的语义
 	r.log.V(1).Info("probe job already exist", "job", n)
 
 	return ctrl.Result{}, nil

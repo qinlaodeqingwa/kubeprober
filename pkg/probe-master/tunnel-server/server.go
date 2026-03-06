@@ -53,12 +53,15 @@ import (
 	httphandler "github.com/erda-project/kubeprober/pkg/probe-master/tunnel-server/handler"
 )
 
+// 初始化一个configmap本地缓存
 func init() {
 	configMapCache = make(map[string]struct {
 		ConfigMap *corev1.ConfigMap
 		TimeStamp time.Time
 	})
 }
+
+// 隧道注册端点 请求完全转发给remotedialer.Server
 func clusterRegister(server *remotedialer.Server, rw http.ResponseWriter, req *http.Request) {
 	server.ServeHTTP(rw, req)
 }
@@ -68,10 +71,12 @@ func heartbeat(rw http.ResponseWriter, req *http.Request) {
 	cluster := &kubeproberv1.Cluster{}
 	var err error
 
+	//Step 1: 解析心跳请求体
 	if err := json.NewDecoder(req.Body).Decode(&hbData); err != nil {
 		rw.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	// Step 2: 把心跳数据转换为 Cluster Spec
 	clusterSpec := kubeproberv1.Cluster{
 		Spec: kubeproberv1.ClusterSpec{
 			K8sVersion: hbData.Version,
@@ -85,15 +90,18 @@ func heartbeat(rw http.ResponseWriter, req *http.Request) {
 			},
 		},
 	}
+	// Step 3: 查询 Cluster CRD 是否已存在
 	err = k8sclient.RestClient.Get(context.Background(), client.ObjectKey{
 		Namespace: metav1.NamespaceDefault,
 		Name:      hbData.Name,
 	}, cluster)
+	// Step 4a: 不存在 → 创建新的 Cluster 对象
 	if apierrors.IsNotFound(err) {
 		clusterSpec.ObjectMeta = metav1.ObjectMeta{
 			Name:      hbData.Name,
 			Namespace: metav1.NamespaceDefault,
 		}
+		// Step 4b: 已存在 → Patch 更新（MergePatch）
 		if err = k8sclient.RestClient.Create(context.Background(), &clusterSpec); err != nil {
 			errMsg := fmt.Sprintf("[heartbeat] failed to create cluster [%s]: %+v\n", hbData.Name, err)
 			rw.Write([]byte(errMsg))

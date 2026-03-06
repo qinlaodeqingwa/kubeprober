@@ -48,13 +48,19 @@ type ProbeAgentOptions struct {
 	EnablePprof             bool   `mapstructure:"enable_pprof" yaml:"enable_pprof"`
 	LeaderElectionNamespace string `mapstructure:"leader_election_namespace" yaml:"leader_election_namespace"`
 	LeaderElectionID        string `mapstructure:"leader_election_id" yaml:"leader_election_id"`
-	Namespace               string `mapstructure:"namespace" yaml:"namespace"`
-	ProbeMasterAddr         string `mapstructure:"probe_master_addr" yaml:"probe_master_addr"`
-	ClusterName             string `mapstructure:"cluster_name" yaml:"cluster_name"`
-	ProbeStatusReportUrl    string `mapstructure:"probe_status_report_url" yaml:"probe_status_report_url"`
-	ProbeListenAddr         string `mapstructure:"probe_listen_addr" yaml:"probe_listen_addr"`
-	DebugLevel              int8   `mapstructure:"debug_level" yaml:"debug_level"`
-	ConfigFile              string
+	// 探测任务运行的命名空间，默认 default
+	Namespace string `mapstructure:"namespace" yaml:"namespace"`
+	// probe-master 的地址，agent 主动连接
+	ProbeMasterAddr string `mapstructure:"probe_master_addr" yaml:"probe_master_addr"`
+	// 本集群的唯一标识名
+	ClusterName string `mapstructure:"cluster_name" yaml:"cluster_name"`
+	// 探测结果上报的 URL
+	ProbeStatusReportUrl string `mapstructure:"probe_status_report_url" yaml:"probe_status_report_url"`
+	// agent 自己的 HTTP 服务地址，默认 :8082
+	ProbeListenAddr string `mapstructure:"probe_listen_addr" yaml:"probe_listen_addr"`
+	// 日志级别
+	DebugLevel int8 `mapstructure:"debug_level" yaml:"debug_level"`
+	ConfigFile string
 }
 
 // NewProbeAgentOptions creates a new NewProbeAgentOptions with a default config.
@@ -94,10 +100,12 @@ func (o *ProbeAgentOptions) ValidateOptions() error {
 func (o *ProbeAgentOptions) LoadConfig() error {
 
 	// pod running namespace with higher priority
+	// 1. 优先从环境变量读取命名空间（K8s Pod 注入的）
 	ns := os.Getenv("POD_NAMESPACE")
 	if ns != "" {
 		o.Namespace = ns
 	}
+	// 2. 如果没有手动配置上报URL，自动推导
 	if o.ProbeStatusReportUrl == "" && o.Namespace == "" {
 		err := fmt.Errorf("both probe_status_report_url and namespace environment is empty")
 		return err
